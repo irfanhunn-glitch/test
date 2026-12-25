@@ -4,125 +4,236 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QuickBite Delivery (Demo)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   * { box-sizing: border-box; }
-  body { font-family: system-ui, sans-serif; margin: 0; background: #fff8f2; color: #222; }
-  header { background: #e8590c; color: #fff; padding: 18px; text-align: center; }
-  header h1 { margin: 0; }
-  main { max-width: 460px; margin: auto; padding: 16px; }
-  .card { background: #fff; border-radius: 12px; padding: 14px; margin-bottom: 14px; box-shadow: 0 1px 6px #0002; }
-  .item { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; }
-  input, textarea { width: 100%; padding: 11px; margin: 6px 0; font: inherit; border: 1px solid #ccc; border-radius: 8px; }
-  button { padding: 10px 14px; border: 0; border-radius: 8px; background: #e8590c; color: #fff; font: inherit; cursor: pointer; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #fff8f2; color: #222; }
+  .app { max-width: 460px; margin: auto; min-height: 100vh; }
+  [hidden] { display: none !important; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 10px; padding: 12px; background: #e8590c; color: #fff; }
+  button:disabled { opacity: .5; }
+  .light { background: #fff; color: #c2410c; border: 1px solid #e8590c; }
   .wide { width: 100%; margin-top: 8px; }
-  #status, small { color: #666; }
+  input { width: 100%; font: inherit; padding: 12px; border: 1px solid #ccc; border-radius: 10px; }
+  header { background: #e8590c; color: #fff; padding: 16px; }
+  header div { cursor: pointer; font-size: 14px; }
+  .card { background: #fff; margin: 12px; padding: 14px; border-radius: 12px; box-shadow: 0 1px 6px #0002; }
+  .item { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; }
+  .item button { padding: 6px 12px; }
+  .overlay { position: fixed; inset: 0; background: #0008; z-index: 2000; display: flex; align-items: flex-end; justify-content: center; }
+  .sheet { background: #fff; width: 100%; max-width: 460px; max-height: 85vh; overflow: auto; border-radius: 18px 18px 0 0; padding: 18px; }
+  .result { display: block; width: 100%; text-align: left; margin-top: 8px; background: #f4f4f4; color: #222; }
+  #mapScreen { position: fixed; inset: 0; z-index: 1000; background: #fff; max-width: 460px; margin: auto; display: flex; flex-direction: column; }
+  .top { display: flex; gap: 8px; padding: 10px; }
+  .top button { padding: 8px 14px; }
+  .wrap { position: relative; flex: 1; min-height: 0; }
+  #map { position: absolute; inset: 0; }
+  .pin { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -100%); font-size: 40px; z-index: 500; pointer-events: none; }
+  .tip { position: absolute; left: 50%; top: calc(50% - 90px); transform: translateX(-50%); background: #222; color: #fff; padding: 6px 10px; border-radius: 8px; font-size: 13px; white-space: nowrap; z-index: 500; pointer-events: none; }
+  #gps { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 500; white-space: nowrap; }
+  .bottom { padding: 14px; box-shadow: 0 -2px 8px #0002; }
+  .bottom input { margin-top: 8px; }
 </style>
 </head>
 <body>
-<header><h1>QuickBite</h1>Demo delivery website</header>
-<main>
+<div class="app">
+  <header>
+    <h2 style="margin:0">QuickBite</h2>
+    <div id="addressBar">📍 Delivery location chunein ▾</div>
+  </header>
   <section class="card">
     <h3>Menu</h3>
     <div id="menu"></div>
     <b>Total: ₹<span id="total">0</span></b>
   </section>
-
   <section class="card">
-    <h3>Delivery details</h3>
-    <input id="name" placeholder="Aapka naam">
     <input id="phone" type="tel" maxlength="10" placeholder="10 digit mobile number">
-    <button id="locate" class="wide">📍 Use my current location</button>
-    <p id="status"></p>
-    <textarea id="address" rows="3" placeholder="Poora address (ghar number bhi)"></textarea>
-    <a id="map" target="_blank" rel="noopener" hidden>Map par dekhein</a>
     <button id="order" class="wide">Order karein</button>
     <p id="result"></p>
   </section>
-  <small>Address: © OpenStreetMap contributors. Ye demo hai, order kahin nahi jata.</small>
-</main>
+</div>
 
+<div id="permission" class="overlay" hidden>
+  <div class="sheet" style="text-align:center">
+    <h3>Location permission chahiye</h3>
+    <p>Sahi delivery ke liye location on karein</p>
+    <button id="enable" class="wide">Enable location</button>
+    <button id="manual" class="wide light">Select location manually</button>
+  </div>
+</div>
+
+<div id="picker" class="overlay" hidden>
+  <div class="sheet">
+    <h3>Select delivery location</h3>
+    <input id="search" type="search" placeholder="Area ya street likh kar Enter dabayein">
+    <div id="results"></div>
+    <button id="useCurrent" class="wide light">◎ Use your current location</button>
+    <button id="addNew" class="wide light">＋ Add new address (map se)</button>
+    <button id="closePicker" class="wide light">Band karein</button>
+  </div>
+</div>
+
+<div id="mapScreen" hidden>
+  <div class="top">
+    <button id="back" class="light">‹</button>
+    <b style="align-self:center">Confirm map pin location</b>
+  </div>
+  <div class="wrap">
+    <div id="map"></div>
+    <div class="tip">Pin ko apni exact jagah par laayein</div>
+    <div class="pin">📍</div>
+    <button id="gps" class="light">◎ Go to current location</button>
+  </div>
+  <div class="bottom">
+    <b>Delivering your order to</b>
+    <div id="pinAddress">Map hilaayein</div>
+    <button id="change" class="light">Change</button>
+    <input id="house" placeholder="Ghar / flat number, floor (zaroori)">
+    <button id="confirm" class="wide">Confirm location</button>
+    <small id="note"></small>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
-  const $ = id => document.getElementById(id);
-  const items = [["Veg Burger", 80], ["Paneer Pizza", 180], ["Cold Coffee", 70]];
-  const qty = items.map(() => 0);
-  let coords = null;
+const $ = id => document.getElementById(id);
+const API = "https://nominatim.openstreetmap.org/";
+const items = [["Veg Burger", 80], ["Paneer Pizza", 180], ["Cold Coffee", 70]];
+const qty = items.map(() => 0);
+let map, dot, ring, timer, seq = 0, saved = null, pinAddress = "";
 
-  items.forEach(([name, price], i) => {
-    const row = document.createElement("div");
-    row.className = "item";
-    row.innerHTML = `<span>${name} – ₹${price}</span><span><button>−</button> <b>0</b> <button>+</button></span>`;
-    const [minus, plus] = row.querySelectorAll("button");
-    const change = d => {
-      qty[i] = Math.max(0, qty[i] + d);
-      row.querySelector("b").textContent = qty[i];
-      $("total").textContent = items.reduce((s, it, j) => s + it[1] * qty[j], 0);
-    };
-    minus.onclick = () => change(-1);
-    plus.onclick = () => change(1);
-    $("menu").append(row);
-  });
+try { saved = JSON.parse(localStorage.getItem("qb_location")); } catch (e) {}
 
-  function showMap() {
-    if (!coords) return;
-    $("map").href = `https://www.google.com/maps?q=${coords.lat},${coords.lng}`;
-    $("map").hidden = false;
+items.forEach(([name, price], i) => {
+  const row = document.createElement("div");
+  row.className = "item";
+  row.innerHTML = `<span>${name} – ₹${price}</span><span><button>−</button> <b>0</b> <button>+</button></span>`;
+  const [minus, plus] = row.querySelectorAll("button");
+  const change = d => {
+    qty[i] = Math.max(0, qty[i] + d);
+    row.querySelector("b").textContent = qty[i];
+    $("total").textContent = items.reduce((s, it, j) => s + it[1] * qty[j], 0);
+  };
+  minus.onclick = () => change(-1);
+  plus.onclick = () => change(1);
+  $("menu").append(row);
+});
+
+function showSaved() {
+  if (saved) $("addressBar").textContent = "📍 " + saved.house + ", " + saved.address + " ▾";
+}
+
+function openMap(lat, lng, zoom) {
+  if (!window.L) return alert("Map load nahi hua. Internet check karein.");
+  $("permission").hidden = $("picker").hidden = true;
+  $("mapScreen").hidden = false;
+  if (!map) {
+    map = L.map("map", { zoomControl: false }).setView([lat, lng], zoom);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, attribution: "© OpenStreetMap contributors"
+    }).addTo(map);
+    map.on("movestart", () => { $("confirm").disabled = true; });
+    map.on("moveend", lookup);
+    lookup();
+  } else {
+    map.invalidateSize();
+    map.setView([lat, lng], zoom);
+    lookup();
   }
+}
 
-  function save() {
+// Pin ke neeche ka address. 1 second rukte hain taaki free service par load kam rahe.
+function lookup() {
+  clearTimeout(timer);
+  const mine = ++seq;
+  $("confirm").disabled = true;
+  $("pinAddress").textContent = "Getting your pin location...";
+  timer = setTimeout(async () => {
+    const c = map.getCenter();
+    let text;
     try {
-      localStorage.setItem("delivery", JSON.stringify({
-        name: $("name").value, phone: $("phone").value,
-        address: $("address").value, coords
-      }));
+      const res = await fetch(`${API}reverse?format=jsonv2&lat=${c.lat}&lon=${c.lng}&zoom=18`);
+      if (!res.ok) throw new Error();
+      text = (await res.json()).display_name;
     } catch (e) {}
-  }
+    if (mine !== seq) return;
+    pinAddress = text || `Pin: ${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`;
+    $("pinAddress").textContent = pinAddress;
+    $("confirm").disabled = false;
+  }, 1000);
+}
 
+function useCurrent() {
+  if (!navigator.geolocation) return openPicker("Is browser me location nahi chalti");
+  navigator.geolocation.getCurrentPosition(pos => {
+    const { latitude: lat, longitude: lng, accuracy } = pos.coords;
+    openMap(lat, lng, 18);
+    if (!map) return;
+    if (dot) { dot.remove(); ring.remove(); }
+    ring = L.circle([lat, lng], { radius: accuracy, weight: 0 }).addTo(map);
+    dot = L.circleMarker([lat, lng], { radius: 7, color: "#fff", fillColor: "#1a73e8", fillOpacity: 1 }).addTo(map);
+    $("note").textContent = `GPS accuracy: lagbhag ${Math.round(accuracy)} metre`;
+  }, () => {
+    alert("Location nahi mili. Permission allow karein ya search karein.");
+    $("mapScreen").hidden = true;
+    openPicker();
+  }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+}
+
+function openPicker(message) {
+  $("permission").hidden = true;
+  $("picker").hidden = false;
+  $("results").textContent = typeof message === "string" ? message : "";
+}
+
+$("search").addEventListener("keydown", async e => {
+  const q = e.target.value.trim();
+  if (e.key !== "Enter" || !q) return;
+  $("results").textContent = "Dhundh rahe hain...";
   try {
-    const d = JSON.parse(localStorage.getItem("delivery"));
-    if (d) {
-      $("name").value = d.name;
-      $("phone").value = d.phone;
-      $("address").value = d.address;
-      coords = d.coords;
-      showMap();
-    }
-  } catch (e) {}
+    const res = await fetch(`${API}search?format=jsonv2&countrycodes=in&limit=5&q=${encodeURIComponent(q)}`);
+    if (!res.ok) throw new Error();
+    const places = await res.json();
+    $("results").textContent = places.length ? "" : "Nahi mila. Sirf area ya road ka naam likhein.";
+    places.forEach(p => {
+      const b = document.createElement("button");
+      b.className = "result";
+      b.textContent = p.display_name;
+      b.onclick = () => openMap(Number(p.lat), Number(p.lon), 17);
+      $("results").append(b);
+    });
+  } catch (err) {
+    $("results").textContent = "Search abhi nahi chal raha. Map se chunein.";
+  }
+});
 
-  ["name", "phone", "address"].forEach(id => $(id).addEventListener("input", save));
+$("enable").onclick = $("useCurrent").onclick = $("gps").onclick = useCurrent;
+$("manual").onclick = $("addressBar").onclick = $("change").onclick = () => openPicker();
+$("addNew").onclick = () => saved ? openMap(saved.lat, saved.lng, 18) : openMap(20.59, 78.96, 5);
+$("closePicker").onclick = () => { $("picker").hidden = true; };
+$("back").onclick = () => { $("mapScreen").hidden = true; };
 
-  $("locate").onclick = () => {
-    if (!navigator.geolocation) {
-      $("status").textContent = "Is browser me location nahi chalti";
-      return;
-    }
-    $("status").textContent = "Location le rahe hain...";
-    navigator.geolocation.getCurrentPosition(async pos => {
-      coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-      showMap();
-      try {
-        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${coords.lat}&lon=${coords.lng}`);
-        if (!res.ok) throw new Error();
-        const data = await res.json();
-        $("address").value = data.display_name || "";
-        $("status").textContent = "Location mil gayi. Ghar number add kar dein.";
-      } catch (e) {
-        $("status").textContent = "Location mil gayi, address khud likh dein.";
-      }
-      save();
-    }, () => {
-      $("status").textContent = "Location nahi mili. Permission allow karein.";
-    }, { enableHighAccuracy: true, timeout: 20000 });
-  };
+$("confirm").onclick = () => {
+  const house = $("house").value.trim();
+  if (!house) { $("note").textContent = "Ghar / flat number likhein"; return; }
+  const c = map.getCenter();
+  saved = { house, address: pinAddress, lat: c.lat, lng: c.lng };
+  try { localStorage.setItem("qb_location", JSON.stringify(saved)); } catch (e) {}
+  $("mapScreen").hidden = true;
+  showSaved();
+};
 
-  $("order").onclick = () => {
-    if ($("total").textContent === "0") return $("result").textContent = "Pehle kuch item add karein";
-    if (!$("name").value.trim()) return $("result").textContent = "Naam likhein";
-    if (!/^[6-9]\d{9}$/.test($("phone").value)) return $("result").textContent = "Sahi mobile number daalein";
-    if (!$("address").value.trim()) return $("result").textContent = "Address daalein";
-    save();
-    const code = 1000 + crypto.getRandomValues(new Uint32Array(1))[0] % 9000;
-    $("result").textContent = "Order ho gaya (demo). Aapka delivery code: " + code;
-  };
+$("order").onclick = () => {
+  const say = t => { $("result").textContent = t; };
+  if ($("total").textContent === "0") return say("Pehle kuch item add karein");
+  if (!/^[6-9]\d{9}$/.test($("phone").value)) return say("Sahi mobile number daalein");
+  if (!saved) return openPicker();
+  const code = 1000 + crypto.getRandomValues(new Uint32Array(1))[0] % 9000;
+  say("Order ho gaya (demo). Delivery code: " + code);
+};
+
+if (saved) { $("house").value = saved.house; showSaved(); }
+else $("permission").hidden = false;
 </script>
 </body>
 </html>
