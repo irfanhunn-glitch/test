@@ -66,18 +66,10 @@
 <div id="picker" class="overlay" hidden>
   <div class="sheet">
     <h3>Select delivery location</h3>
-    <input id="search" type="search" placeholder="Area ya street likh kar Enter dabayein">
+    <input id="search" type="search" placeholder="Poora address likhein ya paste karein" autocomplete="off">
     <div id="results"></div>
     <button id="useCurrent" class="wide light">◎ Use your current location</button>
     <button id="addNew" class="wide light">＋ Add new address (map se)</button>
-    <hr>
-    <b>Address khud likhein</b>
-    <input id="mStreet" placeholder="Building, street, cross">
-    <input id="mArea" placeholder="Area">
-    <input id="mCity" placeholder="City">
-    <input id="mPin" inputmode="numeric" maxlength="6" placeholder="Pincode">
-    <button id="showManual" class="wide">Map par dikhao</button>
-    <div id="manualMsg"></div>
     <button id="closePicker" class="wide light">Band karein</button>
   </div>
 </div>
@@ -162,7 +154,7 @@ function openMap(lat, lng, zoom) {
     map.on("error", e => {
       if (e.error && (e.error.status === 401 || e.error.status === 403)) $("note").textContent = "Ola Maps key galat hai ya allowed nahi hai.";
     });
-    map.on("movestart", () => { seq++; clearTimeout(timer); pinAddress = ""; });
+    map.on("movestart", e => { seq++; clearTimeout(timer); pinAddress = ""; if (e.originalEvent) manualText = ""; });
     map.on("moveend", lookup);
   } else {
     map.resize();
@@ -193,6 +185,7 @@ function lookup() {
 
 function showMe(pos) {
   manualText = "";
+  myPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
   const { latitude: lat, longitude: lng, accuracy } = pos.coords;
   openMap(lat, lng, 18);
   if (!map) return;
@@ -234,44 +227,67 @@ function openPicker(message) {
   $("results").textContent = typeof message === "string" ? message : "";
 }
 
-$("search").addEventListener("keydown", async e => {
-  const q = e.target.value.trim();
-  if (e.key !== "Enter" || !q) return;
+let searchTimer, searchSeq = 0, myPos = null;
+
+function distance(to) {
+  if (!myPos) return "";
+  const r = Math.PI / 180;
+  const a = Math.sin((to.lat - myPos.lat) * r / 2) ** 2 +
+    Math.cos(myPos.lat * r) * Math.cos(to.lat * r) * Math.sin((to.lng - myPos.lng) * r / 2) ** 2;
+  const m = 12742000 * Math.asin(Math.sqrt(a));
+  return m < 1000 ? `${Math.round(m)} m · ` : `${(m / 1000).toFixed(1)} km · `;
+}
+
+// Pehle suggestions, phir geocode. Ghar number na mile to aage ka hissa hata kar dobara.
+async function findPlaces(q) {
+  try {
+    const params = new URLSearchParams({ input: q, api_key: OLA_KEY });
+    if (myPos) params.set("location", `${myPos.lat},${myPos.lng}`);
+    const res = await fetch(`${OLA}/places/v1/autocomplete?${params}`, { signal: AbortSignal.timeout(8000) });
+    const found = ((await res.json()).predictions || []).filter(p => p.geometry)
+      .map(p => ({ text: p.description, at: p.geometry.location }));
+    if (found.length) return { found, exact: true, suggested: true };
+  } catch (e) {}
+  const parts = q.split(",").map(x => x.trim()).filter(Boolean);
+  for (let i = 0; i < Math.min(parts.length, 3); i++) {
+    const hits = await ola("geocode", { address: parts.slice(i).join(", ") });
+    if (hits.length) return {
+      found: hits.slice(0, 5).map(h => ({ text: h.formatted_address || h.name, at: h.geometry.location })),
+      exact: i === 0
+    };
+  }
+  return { found: [] };
+}
+
+async function runSearch() {
+  clearTimeout(searchTimer);
+  const q = $("search").value.trim();
+  const mine = ++searchSeq;
+  if (q.length < 3) { $("results").textContent = ""; return; }
   $("results").textContent = "Dhundh rahe hain...";
   try {
-    const results = await ola("geocode", { address: q });
-    $("results").textContent = results.length ? "" : "Nahi mila. Dobara likhein.";
-    results.forEach(r => {
+    const { found, exact, suggested } = await findPlaces(q);
+    if (mine !== searchSeq) return;
+    $("results").textContent = !found.length ? "Nahi mila. Spelling ya pincode check karein." :
+      exact ? "" : "Exact ghar nahi mila. Aas-paas ki jagah chun kar pin adjust karein.";
+    found.forEach(place => {
       const b = document.createElement("button");
       b.className = "result";
-      b.textContent = r.formatted_address || r.name;
-      b.onclick = () => (manualText = "", openMap(r.geometry.location.lat, r.geometry.location.lng, 18));
+      b.textContent = "📍 " + distance(place.at) + place.text;
+      b.onclick = () => {
+        // ghar number wala poora likha address hi save hoga
+        manualText = suggested ? place.text : q;
+        openMap(place.at.lat, place.at.lng, 18);
+      };
       $("results").append(b);
     });
-  } catch (err) {
-    $("results").textContent = "Search nahi chala. Key check karein ya map se chunein.";
+  } catch (e) {
+    if (mine === searchSeq) $("results").textContent = "Search nahi chala. Internet ya Ola key check karein.";
   }
-});
+}
 
-$("showManual").onclick = async () => {
-  const [street, area, city, pin] = ["mStreet", "mArea", "mCity", "mPin"].map(id => $(id).value.trim());
-  if (!area || !city) { $("manualMsg").textContent = "Area aur city zaroor likhein"; return; }
-  const full = [street, area, city, pin].filter(Boolean).join(", ");
-  $("manualMsg").textContent = "Map par dhundh rahe hain...";
-  // pehle poora address, na mile to sirf area
-  for (const q of [full, [area, city, pin].filter(Boolean).join(", ")]) {
-    try {
-      const [hit] = await ola("geocode", { address: q });
-      if (!hit) continue;
-      manualText = full;
-      $("manualMsg").textContent = "";
-      openMap(hit.geometry.location.lat, hit.geometry.location.lng, 18);
-      $("note").textContent = "Pin check karein aur apne ghar par rakhein.";
-      return;
-    } catch (e) {}
-  }
-  $("manualMsg").textContent = "Map par nahi mila. Spelling ya pincode check karein.";
-};
+$("search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 600); });
+$("search").addEventListener("keydown", e => { if (e.key === "Enter") runSearch(); });
 
 $("enable").onclick = $("useCurrent").onclick = $("gps").onclick = useCurrent;
 $("manual").onclick = $("addressBar").onclick = $("change").onclick = () => openPicker();
