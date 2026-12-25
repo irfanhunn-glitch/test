@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QuickBite Delivery (Demo)</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min.css">
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: system-ui, sans-serif; background: #fff8f2; color: #222; }
@@ -94,13 +94,15 @@
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min.js"></script>
 <script>
+// YAHAN apni Ola MAPS key daalein (Maps Credentials wali)
+const OLA_KEY = "PASTE_YOUR_OLA_MAPS_KEY";
+const OLA = "https://api.olamaps.io";
 const $ = id => document.getElementById(id);
-const API = "https://nominatim.openstreetmap.org/";
 const items = [["Veg Burger", 80], ["Paneer Pizza", 180], ["Cold Coffee", 70]];
 const qty = items.map(() => 0);
-let map, dot, ring, timer, seq = 0, saved = null, pinAddress = "";
+let map, dot, timer, watch, seq = 0, saved = null, pinAddress = "";
 
 try { saved = JSON.parse(localStorage.getItem("qb_location")); } catch (e) {}
 
@@ -123,26 +125,42 @@ function showSaved() {
   if (saved) $("addressBar").textContent = "📍 " + saved.house + ", " + saved.address + " ▾";
 }
 
+async function ola(path, params) {
+  const res = await fetch(`${OLA}/places/v1/${path}?` + new URLSearchParams({ ...params, api_key: OLA_KEY }));
+  if (!res.ok) throw new Error(res.status);
+  const data = await res.json();
+  return data.results || data.geocodingResults || [];
+}
+
 function openMap(lat, lng, zoom) {
-  if (!window.L) return alert("Map load nahi hua. Internet check karein.");
+  if (!window.maplibregl) return alert("Map load nahi hua. Internet check karein.");
   $("permission").hidden = $("picker").hidden = true;
   $("mapScreen").hidden = false;
   if (!map) {
-    map = L.map("map", { zoomControl: false }).setView([lat, lng], zoom);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19, attribution: "© OpenStreetMap contributors"
-    }).addTo(map);
-    map.on("movestart", () => { $("confirm").disabled = true; });
+    map = new maplibregl.Map({
+      container: "map", center: [lng, lat], zoom,
+      style: `${OLA}/tiles/vector/v1/styles/default-light-standard/style.json`,
+      // key sirf Ola ke address par lagti hai
+      transformRequest: url => {
+        const u = new URL(url, location.href);
+        if (u.hostname !== "api.olamaps.io") return { url };
+        u.searchParams.set("api_key", OLA_KEY);
+        return { url: u.toString().replace(/%7B/g, "{").replace(/%7D/g, "}") };
+      }
+    });
+    map.on("error", e => {
+      if (e.error && (e.error.status === 401 || e.error.status === 403)) $("note").textContent = "Ola Maps key galat hai ya allowed nahi hai.";
+    });
+    map.on("movestart", () => { seq++; clearTimeout(timer); $("confirm").disabled = true; });
     map.on("moveend", lookup);
-    lookup();
   } else {
-    map.invalidateSize();
-    map.setView([lat, lng], zoom);
-    lookup();
+    map.resize();
+    map.jumpTo({ center: [lng, lat], zoom });
   }
+  lookup();
 }
 
-// Pin ke neeche ka address. 1 second rukte hain taaki free service par load kam rahe.
+// Pin ke neeche ka address Ola se
 function lookup() {
   clearTimeout(timer);
   const mine = ++seq;
@@ -152,32 +170,50 @@ function lookup() {
     const c = map.getCenter();
     let text;
     try {
-      const res = await fetch(`${API}reverse?format=jsonv2&lat=${c.lat}&lon=${c.lng}&zoom=18`);
-      if (!res.ok) throw new Error();
-      text = (await res.json()).display_name;
+      const results = await ola("reverse-geocode", { latlng: `${c.lat},${c.lng}` });
+      text = results[0].formatted_address;
     } catch (e) {}
     if (mine !== seq) return;
-    pinAddress = text || `Pin: ${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`;
+    pinAddress = text || `Pin: ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}`;
     $("pinAddress").textContent = pinAddress;
     $("confirm").disabled = false;
-  }, 1000);
+  }, 500);
 }
 
+function showMe(pos) {
+  const { latitude: lat, longitude: lng, accuracy } = pos.coords;
+  openMap(lat, lng, 18);
+  if (!map) return;
+  if (dot) dot.remove();
+  const el = document.createElement("div");
+  el.style.cssText = "width:16px;height:16px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 8px #1a73e833";
+  dot = new maplibregl.Marker({ element: el }).setLngLat([lng, lat]).addTo(map);
+  $("note").textContent = `GPS accuracy: lagbhag ${Math.round(accuracy)} metre` +
+    (accuracy > 50 ? ". Kam accurate hai, pin khud sahi jagah par rakhein." : "");
+}
+
+// Kuch second tak GPS padhte hain aur sabse accurate reading lete hain
 function useCurrent() {
   if (!navigator.geolocation) return openPicker("Is browser me location nahi chalti");
-  navigator.geolocation.getCurrentPosition(pos => {
-    const { latitude: lat, longitude: lng, accuracy } = pos.coords;
-    openMap(lat, lng, 18);
-    if (!map) return;
-    if (dot) { dot.remove(); ring.remove(); }
-    ring = L.circle([lat, lng], { radius: accuracy, weight: 0 }).addTo(map);
-    dot = L.circleMarker([lat, lng], { radius: 7, color: "#fff", fillColor: "#1a73e8", fillOpacity: 1 }).addTo(map);
-    $("note").textContent = `GPS accuracy: lagbhag ${Math.round(accuracy)} metre`;
-  }, () => {
+  if (watch !== undefined) return;
+  $("gps").textContent = $("enable").textContent = "Location dhundh rahe hain...";
+  let best = null;
+  const finish = () => {
+    if (watch === undefined) return;
+    navigator.geolocation.clearWatch(watch);
+    watch = undefined;
+    clearTimeout(stop);
+    $("gps").textContent = "◎ Go to current location";
+    $("enable").textContent = "Enable location";
+    if (best) return showMe(best);
     alert("Location nahi mili. Permission allow karein ya search karein.");
-    $("mapScreen").hidden = true;
     openPicker();
-  }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  };
+  const stop = setTimeout(finish, 15000);
+  watch = navigator.geolocation.watchPosition(pos => {
+    if (!best || pos.coords.accuracy < best.coords.accuracy) best = pos;
+    if (best.coords.accuracy <= 20) finish();
+  }, err => { if (err.code === 1) finish(); }, { enableHighAccuracy: true, maximumAge: 0 });
 }
 
 function openPicker(message) {
@@ -191,19 +227,17 @@ $("search").addEventListener("keydown", async e => {
   if (e.key !== "Enter" || !q) return;
   $("results").textContent = "Dhundh rahe hain...";
   try {
-    const res = await fetch(`${API}search?format=jsonv2&countrycodes=in&limit=5&q=${encodeURIComponent(q)}`);
-    if (!res.ok) throw new Error();
-    const places = await res.json();
-    $("results").textContent = places.length ? "" : "Nahi mila. Sirf area ya road ka naam likhein.";
-    places.forEach(p => {
+    const results = await ola("geocode", { address: q });
+    $("results").textContent = results.length ? "" : "Nahi mila. Dobara likhein.";
+    results.forEach(r => {
       const b = document.createElement("button");
       b.className = "result";
-      b.textContent = p.display_name;
-      b.onclick = () => openMap(Number(p.lat), Number(p.lon), 17);
+      b.textContent = r.formatted_address || r.name;
+      b.onclick = () => openMap(r.geometry.location.lat, r.geometry.location.lng, 18);
       $("results").append(b);
     });
   } catch (err) {
-    $("results").textContent = "Search abhi nahi chal raha. Map se chunein.";
+    $("results").textContent = "Search nahi chala. Key check karein ya map se chunein.";
   }
 });
 
