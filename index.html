@@ -22,13 +22,14 @@
   .item button { padding: 6px 12px; }
   .overlay { position: fixed; inset: 0; background: #0008; z-index: 2000; display: flex; align-items: flex-end; justify-content: center; }
   .sheet { background: #fff; width: 100%; max-width: 460px; max-height: 85vh; overflow: auto; border-radius: 18px 18px 0 0; padding: 18px; }
+  .sheet input { margin-top: 8px; }
   .result { display: block; width: 100%; text-align: left; margin-top: 8px; background: #f4f4f4; color: #222; }
   #mapScreen { position: fixed; inset: 0; z-index: 1000; background: #fff; max-width: 460px; margin: auto; display: flex; flex-direction: column; }
   .top { display: flex; gap: 8px; padding: 10px; }
   .top button { padding: 8px 14px; }
   .wrap { position: relative; flex: 1; min-height: 0; }
   #map { position: absolute; inset: 0; }
-  .pin { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -100%); font-size: 40px; z-index: 500; pointer-events: none; }
+  .pin { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -100%); z-index: 500; pointer-events: none; }
   .tip { position: absolute; left: 50%; top: calc(50% - 90px); transform: translateX(-50%); background: #222; color: #fff; padding: 6px 10px; border-radius: 8px; font-size: 13px; white-space: nowrap; z-index: 500; pointer-events: none; }
   #gps { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 500; white-space: nowrap; }
   .bottom { padding: 14px; box-shadow: 0 -2px 8px #0002; }
@@ -69,6 +70,14 @@
     <div id="results"></div>
     <button id="useCurrent" class="wide light">◎ Use your current location</button>
     <button id="addNew" class="wide light">＋ Add new address (map se)</button>
+    <hr>
+    <b>Address khud likhein</b>
+    <input id="mStreet" placeholder="Building, street, cross">
+    <input id="mArea" placeholder="Area">
+    <input id="mCity" placeholder="City">
+    <input id="mPin" inputmode="numeric" maxlength="6" placeholder="Pincode">
+    <button id="showManual" class="wide">Map par dikhao</button>
+    <div id="manualMsg"></div>
     <button id="closePicker" class="wide light">Band karein</button>
   </div>
 </div>
@@ -81,7 +90,7 @@
   <div class="wrap">
     <div id="map"></div>
     <div class="tip">Pin ko apni exact jagah par laayein</div>
-    <div class="pin">📍</div>
+    <svg class="pin" width="32" height="44" viewBox="0 0 32 44"><path d="M16 44C16 44 2 25 2 15a14 14 0 1 1 28 0c0 10-14 29-14 29z" fill="#e8590c"/><circle cx="16" cy="15" r="5" fill="#fff"/></svg>
     <button id="gps" class="light">◎ Go to current location</button>
   </div>
   <div class="bottom">
@@ -102,7 +111,7 @@ const OLA = "https://api.olamaps.io";
 const $ = id => document.getElementById(id);
 const items = [["Veg Burger", 80], ["Paneer Pizza", 180], ["Cold Coffee", 70]];
 const qty = items.map(() => 0);
-let map, dot, timer, watch, seq = 0, saved = null, pinAddress = "";
+let map, dot, timer, watch, seq = 0, saved = null, pinAddress = "", manualText = "";
 
 try { saved = JSON.parse(localStorage.getItem("qb_location")); } catch (e) {}
 
@@ -126,7 +135,9 @@ function showSaved() {
 }
 
 async function ola(path, params) {
-  const res = await fetch(`${OLA}/places/v1/${path}?` + new URLSearchParams({ ...params, api_key: OLA_KEY }));
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 8000);
+  const res = await fetch(`${OLA}/places/v1/${path}?` + new URLSearchParams({ ...params, api_key: OLA_KEY }), { signal: stop.signal });
   if (!res.ok) throw new Error(res.status);
   const data = await res.json();
   return data.results || data.geocodingResults || [];
@@ -151,7 +162,7 @@ function openMap(lat, lng, zoom) {
     map.on("error", e => {
       if (e.error && (e.error.status === 401 || e.error.status === 403)) $("note").textContent = "Ola Maps key galat hai ya allowed nahi hai.";
     });
-    map.on("movestart", () => { seq++; clearTimeout(timer); $("confirm").disabled = true; });
+    map.on("movestart", () => { seq++; clearTimeout(timer); pinAddress = ""; });
     map.on("moveend", lookup);
   } else {
     map.resize();
@@ -164,7 +175,8 @@ function openMap(lat, lng, zoom) {
 function lookup() {
   clearTimeout(timer);
   const mine = ++seq;
-  $("confirm").disabled = true;
+  if (manualText) { $("pinAddress").textContent = manualText; return; }
+  pinAddress = "";
   $("pinAddress").textContent = "Getting your pin location...";
   timer = setTimeout(async () => {
     const c = map.getCenter();
@@ -176,11 +188,11 @@ function lookup() {
     if (mine !== seq) return;
     pinAddress = text || `Pin: ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}`;
     $("pinAddress").textContent = pinAddress;
-    $("confirm").disabled = false;
   }, 500);
 }
 
 function showMe(pos) {
+  manualText = "";
   const { latitude: lat, longitude: lng, accuracy } = pos.coords;
   openMap(lat, lng, 18);
   if (!map) return;
@@ -233,7 +245,7 @@ $("search").addEventListener("keydown", async e => {
       const b = document.createElement("button");
       b.className = "result";
       b.textContent = r.formatted_address || r.name;
-      b.onclick = () => openMap(r.geometry.location.lat, r.geometry.location.lng, 18);
+      b.onclick = () => (manualText = "", openMap(r.geometry.location.lat, r.geometry.location.lng, 18));
       $("results").append(b);
     });
   } catch (err) {
@@ -241,9 +253,30 @@ $("search").addEventListener("keydown", async e => {
   }
 });
 
+$("showManual").onclick = async () => {
+  const [street, area, city, pin] = ["mStreet", "mArea", "mCity", "mPin"].map(id => $(id).value.trim());
+  if (!area || !city) { $("manualMsg").textContent = "Area aur city zaroor likhein"; return; }
+  const full = [street, area, city, pin].filter(Boolean).join(", ");
+  $("manualMsg").textContent = "Map par dhundh rahe hain...";
+  // pehle poora address, na mile to sirf area
+  for (const q of [full, [area, city, pin].filter(Boolean).join(", ")]) {
+    try {
+      const [hit] = await ola("geocode", { address: q });
+      if (!hit) continue;
+      manualText = full;
+      $("manualMsg").textContent = "";
+      openMap(hit.geometry.location.lat, hit.geometry.location.lng, 18);
+      $("note").textContent = "Pin check karein aur apne ghar par rakhein.";
+      return;
+    } catch (e) {}
+  }
+  $("manualMsg").textContent = "Map par nahi mila. Spelling ya pincode check karein.";
+};
+
 $("enable").onclick = $("useCurrent").onclick = $("gps").onclick = useCurrent;
 $("manual").onclick = $("addressBar").onclick = $("change").onclick = () => openPicker();
-$("addNew").onclick = () => saved ? openMap(saved.lat, saved.lng, 18) : openMap(20.59, 78.96, 5);
+$("useCurrent").addEventListener("click", () => { manualText = ""; });
+$("addNew").onclick = () => (manualText = "") || saved ? openMap(saved.lat, saved.lng, 18) : openMap(20.59, 78.96, 5);
 $("closePicker").onclick = () => { $("picker").hidden = true; };
 $("back").onclick = () => { $("mapScreen").hidden = true; };
 
@@ -251,7 +284,7 @@ $("confirm").onclick = () => {
   const house = $("house").value.trim();
   if (!house) { $("note").textContent = "Ghar / flat number likhein"; return; }
   const c = map.getCenter();
-  saved = { house, address: pinAddress, lat: c.lat, lng: c.lng };
+  saved = { house, address: manualText || pinAddress || `Pin: ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}`, lat: c.lat, lng: c.lng };
   try { localStorage.setItem("qb_location", JSON.stringify(saved)); } catch (e) {}
   $("mapScreen").hidden = true;
   showSaved();
